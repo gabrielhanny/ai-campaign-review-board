@@ -1,0 +1,30 @@
+# --- Phase 1: config + schemas ---
+pydantic>=2.7,<3
+pydantic-settings>=2.3,<3
+python-dotenv>=1.0,<2
+
+# --- Phase 2: multi-agent framework + provider SDKs ---
+#
+# DECISION (see README.md "Architecture Decisions"): AG2 shipped a 1.0.x
+# rewrite that removes ConversableAgent/GroupChat/GroupChatManager entirely
+# in favor of a new Agent/Task/Toolkit model. CLAUDE.md's orchestration plan
+# (GroupChat + GroupChatManager, human_input_mode) assumes the classic API,
+# so we pin to the last release that has it: ag2==0.14.0. Do NOT bump this
+# to a later 1.x version without re-checking that decision first, and do NOT
+# substitute Microsoft's `autogen-agentchat`.
+#
+# The [openai,gemini,anthropic] extras pull in the openai, google-genai
+# (+ google-cloud-aiplatform/google-auth), and anthropic SDKs that AG2's
+# provider clients wrap — no need to list those separately.
+ag2[openai,gemini,anthropic]==0.14.0
+
+# --- Phase 5: Gradio dashboard ---
+gradio>=6.22,<7
+
+# --- Phase 6: n8n webhook delivery ---
+# Already an ag2 transitive dependency (ag2 requires httpx>=0.28.1,<1), but
+# declared directly here since app/integrations/n8n.py imports it directly.
+httpx>=0.28,<1
+
+# --- Testing ---
+pytest>=8.0,<9

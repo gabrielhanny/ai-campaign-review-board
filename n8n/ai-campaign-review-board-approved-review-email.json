@@ -1,0 +1,89 @@
+{
+  "name": "AI Campaign Review Board - Approved Review Email",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "9c1f2a3e-4b5d-4a10-9f1e-2b6c7d8e9f01",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-40, 40],
+      "parameters": {
+        "width": 420,
+        "height": 300,
+        "content": "## AI Campaign Review Board — Approved Review Email\n\nReceives an already human-approved campaign review from the Python app\nand sends a formatted summary email via Gmail. This workflow does NOT\norchestrate, score, or decide anything — it only formats and delivers.\n\nThis file is a reference export mirroring the live workflow, which was\ncreated and validated directly on the n8n instance via n8n-MCP tools\n(workflow ID mIAyn6VQkEBlfL6M) — not hand-authored/imported blind. If you\nimport this JSON into a different n8n instance, re-run n8n's own\nvalidation after import, since node typeVersions/credentials are\ninstance-specific.\n\n**Setup required before use on a new instance:**\n1. Open **Send Email via Gmail** and select (or create) a Gmail OAuth2\n   credential. No credential is pre-wired.\n2. Activate this workflow.\n3. Copy the **Production** URL from the **Webhook** node into the\n   Python app's `.env` as `N8N_WEBHOOK_URL`.\n\nNo OpenAI / Gemini / Claude node belongs in this workflow — n8n is a\ndownstream delivery layer only."
+      }
+    },
+    {
+      "id": "aef6d14f-ff2c-4a0b-914f-38b3b47c559a",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-40, 400],
+      "webhookId": "6d9db383-5e8f-4a3b-a8a7-1ac4def6d556",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "campaign-review-approved",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "239c873d-7c53-4dd9-afb2-6942ec4592ec",
+      "name": "Build Email Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 400],
+      "notes": "Kept as one Code node rather than 3 separate Gmail-field expressions: this transform maps over an array (individual_agent_reviews) with several optional sections, which the n8n-expression-syntax skill's own guidance treats as past the 'simple expression / single-item IIFE' tier. Also centralizes the recipient_email guard in one place instead of duplicating it across fields.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first();\nconst body = (item.json && item.json.body) || {};\n\nif (!body.campaign || !body.review || !body.human) {\n  throw new Error(\n    'Malformed payload: expected top-level campaign/review/human sections. ' +\n    'Check the Python app\\'s N8nReviewDeliveryPayload contract.'\n  );\n}\n\nconst recipientEmail = body.recipient_email;\nif (!recipientEmail) {\n  throw new Error(\n    'recipient_email is missing from the payload. Set REVIEW_DELIVERY_EMAIL ' +\n    'in the Python app .env, or otherwise ensure recipient_email is included ' +\n    'in the webhook payload.'\n  );\n}\n\nconst campaign = body.campaign;\nconst review = body.review;\nconst human = body.human;\nconst metadata = body.metadata || {};\n\nconst isApproved = review.final_decision === 'approved';\nconst decisionLabel = (review.final_decision || 'unknown').toUpperCase().replace('_', ' ');\nconst decisionEmoji = isApproved ? '\\u2705' : '\\ud83d\\udd01';\n\nconst emailSubject = `${decisionEmoji} AI Campaign Review: ${campaign.product_name} \\u2014 ${decisionLabel}`;\n\nconst agg = review.aggregate_scores || {};\nconst dimensionLabel = (key) => ({\n  strategy: 'Strategy',\n  brand_fit: 'Brand Fit',\n  copy_quality: 'Copy Quality',\n  creativity: 'Creativity',\n  feasibility: 'Feasibility',\n}[key] || key);\n\nconst aggLines = ['strategy', 'brand_fit', 'copy_quality', 'creativity', 'feasibility']\n  .map((key) => `  ${dimensionLabel(key)}: ${agg[key] != null ? agg[key] : 'n/a'} / 10`)\n  .join('\\n');\n\nconst reviewsText = (review.individual_agent_reviews || [])\n  .map((r) => {\n    const s = r.scores || {};\n    const lines = [\n      `${r.role} (${r.provider})`,\n      `  Scores \\u2014 strategy ${s.strategy}, brand_fit ${s.brand_fit}, copy_quality ${s.copy_quality}, creativity ${s.creativity}, feasibility ${s.feasibility}`,\n      `  Summary: ${r.summary}`,\n    ];\n    if (r.strengths && r.strengths.length) lines.push(`  Strengths: ${r.strengths.join('; ')}`);\n    if (r.concerns && r.concerns.length) lines.push(`  Concerns: ${r.concerns.join('; ')}`);\n    return lines.join('\\n');\n  })\n  .join('\\n\\n');\n\nconst revisionSection = review.revision_instructions\n  ? `\\nRevision Instructions:\\n${review.revision_instructions}\\n`\n  : '';\n\nconst humanFeedbackSection = human.human_feedback\n  ? `\\nHuman Feedback:\\n${human.human_feedback}\\n`\n  : '';\n\nconst channelsText = (campaign.channels || []).join(', ');\n\nconst emailBody = [\n  `Campaign: ${campaign.product_name}`,\n  `Description: ${campaign.product_description}`,\n  `Target Audience: ${campaign.target_audience}`,\n  `Goal: ${campaign.campaign_goal}`,\n  `Tone: ${campaign.tone}`,\n  `Channels: ${channelsText}`,\n  campaign.budget_context ? `Budget: ${campaign.budget_context}` : null,\n  campaign.constraints ? `Constraints: ${campaign.constraints}` : null,\n  '',\n  `Board Decision: ${decisionLabel}`,\n  `Overall Score: ${review.overall_score != null ? review.overall_score : 'n/a'} / 10`,\n  `Automatic Board Revision Cycles Used: ${review.revision_count != null ? review.revision_count : 0} / 1`,\n  '',\n  'Aggregate Scores:',\n  aggLines,\n  '',\n  'Individual Agent Reviews:',\n  reviewsText,\n  '',\n  'Final Recommendation:',\n  review.final_recommendation || 'n/a',\n  revisionSection,\n  `Human Decision: ${human.human_decision}${humanFeedbackSection}`,\n  '',\n  `\\u2014 Sent automatically by ${metadata.app_name || 'AI Campaign Review Board'} (schema v${metadata.schema_version || '1.0'})`,\n]\n  .filter((line) => line !== null)\n  .join('\\n');\n\nreturn [{ json: { recipientEmail, emailSubject, emailBody } }];\n"
+      }
+    },
+    {
+      "id": "f904b6c2-b3f8-4781-a8a8-24d812ed9474",
+      "name": "Send Email via Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [480, 400],
+      "notes": "Requires a Gmail OAuth2 credential to be selected manually after import \u2014 none is pre-wired (see Setup Notes).",
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.recipientEmail }}",
+        "subject": "={{ $json.emailSubject }}",
+        "message": "={{ $json.emailBody }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Email Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email Content": {
+      "main": [
+        [
+          {
+            "node": "Send Email via Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
